@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tamperproof_backend
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=production
+      - ALLOWED_ORIGINS=["http://localhost:3000", "http://127.0.0.1:3000"]
+      - DATABASE_URL=sqlite:///./media_forensics.db
+      - LEDGER_STORAGE_PATH=blockchain/ledger_data.json
+    volumes:
+      - ./uploads:/app/uploads
+      - ./media_forensics.db:/app/media_forensics.db
+      - ./blockchain/ledger_data.json:/app/blockchain/ledger_data.json
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: tamperproof_frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api
+    depends_on:
+      - backend
+    restart: unless-stopped

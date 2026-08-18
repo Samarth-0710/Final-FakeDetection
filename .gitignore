@@ -1,0 +1,33 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+*.db
+
+# Node & Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment & Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Temporary Uploads & Media Caches
+uploads/images/*
+uploads/videos/*
+uploads/frames/*
+!uploads/images/.gitkeep
+!uploads/videos/.gitkeep
+!uploads/frames/.gitkeep
+data/mock_test_temp/
+
+# OS
+.DS_Store
+Thumbs.db
