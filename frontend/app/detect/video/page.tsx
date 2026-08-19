@@ -225,7 +225,8 @@ export default function VideoDetectionPage() {
           <ConfidenceGauge
             prediction={result.prediction}
             confidence={result.confidence}
-            syntheticProbability={result.synthetic_probability}
+            syntheticProbability={result.fake_probability ?? result.synthetic_probability}
+            realProbability={result.real_probability}
             modelName={result.model}
             modelType={result.model_type}
             isDemoMode={result.is_demo_mode}

@@ -29,8 +29,12 @@ export default function ConfidenceGauge({
   const isUncertain = normPred === "uncertain";
   const isReal = normPred === "real" || normPred === "genuine";
 
-  const fakePct = Math.round((syntheticProbability ?? (isFake ? confidence : 1.0 - confidence)) * 100);
-  const realPct = Math.round((realProbability ?? (100 - fakePct)));
+  const fakePct = Math.round(
+    (syntheticProbability !== undefined ? syntheticProbability : (isFake ? confidence : 1.0 - confidence)) * 100
+  );
+  const realPct = Math.round(
+    (realProbability !== undefined ? realProbability : (isReal ? confidence : 1.0 - confidence)) * 100
+  );
 
   // SVG Circular Gauge properties
   const radius = 64;

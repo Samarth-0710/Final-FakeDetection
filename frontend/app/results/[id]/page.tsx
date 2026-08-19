@@ -185,6 +185,7 @@ export default function ResultsPage() {
         prediction={record.prediction}
         confidence={record.confidence}
         syntheticProbability={record.synthetic_probability}
+        realProbability={record.real_probability ?? (1.0 - (record.synthetic_probability ?? 0.5))}
         modelName={record.model_name}
         modelType={record.model_type}
         isDemoMode={record.is_demo_mode}

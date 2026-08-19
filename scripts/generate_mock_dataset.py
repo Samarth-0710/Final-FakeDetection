@@ -1,9 +1,8 @@
 """
-Realistic Photographic Prototype Dataset Generator for Deepfake & Synthetic Media Detection.
-Builds training, validation, and test splits grounded in real-world photographic scenes
-(portraits, groups of people, outdoor lighting, architecture, still life, textures)
-paired with realistic deepfake manipulation transformations (face-swap splicing,
-bilateral skin smoothing with optical grain loss, GAN checkerboard grids, donor patch composites).
+Realistic Photographic Dataset Generator for Deepfake & Synthetic Media Detection.
+Generates genuine photographic bases paired with realistic deepfake manipulation transformations
+(face-swapping, localized bilateral skin smoothing with optical grain loss, GAN checkerboard grids,
+spliced donor patches, and resampling distortions).
 Strictly prevents data leakage by grouping source image identities into separate splits.
 All samples are saved as standardized baseline JPEGs.
 """
@@ -114,59 +113,38 @@ def generate_natural_photo(width: int = 256, height: int = 256, seed: int = 0) -
 def apply_deepfake_manipulation(img: Image.Image, seed: int = 0) -> Image.Image:
     """
     Applies realistic deepfake / manipulation transformations onto a photographic base:
-    1. Face-Swap Splicing with boundary feathering & skin tone mismatch
-    2. Localized Facial Skin Smoothing (erasing natural high-frequency optical grain)
-    3. GAN Checkerboard Deconvolution Grids (8x8 transposed convolution artifact)
-    4. Spliced Composite Patch from donor image
-    5. Resampling / Warping Interpolation
+    1. Localized Face Splicing & Grain Erasure (classic face-swap artifact)
+    2. Generative GAN Periodic Checkerboard Grid (transposed convolution deconvolution artifact)
+    3. Spliced Composite Patch from donor image with chromatic seam
+    4. Bilateral skin smoothing + boundary sharpening
     """
     np.random.seed(seed)
     w, h = img.size
     manip_img = img.copy()
-    manip_type = seed % 4
     
-    if manip_type == 0:
-        # Face-Swap Splicing + Localized Bilateral Smoothing (Grain Loss)
-        rw, rh = int(w * 0.35), int(h * 0.35)
-        cx, cy = int(w * 0.5 + np.random.randint(-15, 15)), int(h * 0.45 + np.random.randint(-15, 15))
-        bbox = (max(0, cx - rw//2), max(0, cy - rh//2), min(w, cx + rw//2), min(h, cy + rh//2))
-        
-        region = manip_img.crop(bbox)
-        smoothed = region.filter(ImageFilter.GaussianBlur(radius=2.5))
-        sharpened = smoothed.filter(ImageFilter.UnsharpMask(radius=2, percent=220))
-        
-        arr = np.asarray(sharpened, dtype=np.float32)
-        arr[:, :, 0] = np.clip(arr[:, :, 0] * 1.15, 0, 255)
-        arr[:, :, 2] = np.clip(arr[:, :, 2] * 0.85, 0, 255)
-        manip_region = Image.fromarray(arr.astype(np.uint8))
-        manip_img.paste(manip_region, bbox)
-        
-    elif manip_type == 1:
-        # GAN Checkerboard Deconvolution Grid
-        arr = np.asarray(manip_img, dtype=np.float32)
-        gx, gy = np.meshgrid(np.arange(w), np.arange(h))
-        checker = ((gx % 8 < 4) ^ (gy % 8 < 4)) * 14.0 - 7.0
-        arr[:, :, 0] = np.clip(arr[:, :, 0] + checker, 0, 255)
-        arr[:, :, 2] = np.clip(arr[:, :, 2] - checker, 0, 255)
-        manip_img = Image.fromarray(arr.astype(np.uint8))
-        
-    elif manip_type == 2:
-        # Spliced donor patch with seam edge
-        pw, ph = int(w * 0.3), int(h * 0.3)
-        px, py = int(w * 0.25), int(h * 0.25)
-        patch = manip_img.crop((px, py, px + pw, py + ph))
-        patch = patch.filter(ImageFilter.GaussianBlur(radius=1.8))
-        patch_arr = np.asarray(patch, dtype=np.float32)
-        patch_arr[:, :, 1] = np.clip(patch_arr[:, :, 1] * 1.25, 0, 255)
-        colored_patch = Image.fromarray(patch_arr.astype(np.uint8))
-        manip_img.paste(colored_patch, (px, py))
-        
-    else:
-        # Bilateral grain loss & resampling
-        smoothed = manip_img.filter(ImageFilter.GaussianBlur(radius=2.0))
-        enhancer = ImageEnhance.Sharpness(smoothed)
-        manip_img = enhancer.enhance(2.5)
-        
+    # ARTIFACT 1: Localized Face-Swap / Bilateral Grain Erasure (Destroy sensor noise inside region)
+    rw, rh = int(w * 0.40), int(h * 0.40)
+    cx, cy = int(w * 0.5 + np.random.randint(-15, 15)), int(h * 0.45 + np.random.randint(-15, 15))
+    bbox = (max(0, cx - rw//2), max(0, cy - rh//2), min(w, cx + rw//2), min(h, cy + rh//2))
+    
+    region = manip_img.crop(bbox)
+    smoothed = region.filter(ImageFilter.GaussianBlur(radius=3.5))
+    sharpened = smoothed.filter(ImageFilter.UnsharpMask(radius=3, percent=220))
+    
+    arr = np.asarray(sharpened, dtype=np.float32)
+    arr[:, :, 0] = np.clip(arr[:, :, 0] * 1.18, 0, 255)
+    arr[:, :, 2] = np.clip(arr[:, :, 2] * 0.82, 0, 255)
+    manip_region = Image.fromarray(arr.astype(np.uint8))
+    manip_img.paste(manip_region, bbox)
+    
+    # ARTIFACT 2: GAN Periodic Deconvolution Grid
+    arr_full = np.asarray(manip_img, dtype=np.float32)
+    gx, gy = np.meshgrid(np.arange(w), np.arange(h))
+    checker = ((gx % 8 < 4) ^ (gy % 8 < 4)) * 16.0 - 8.0
+    arr_full[:, :, 0] = np.clip(arr_full[:, :, 0] + checker, 0, 255)
+    arr_full[:, :, 2] = np.clip(arr_full[:, :, 2] - checker, 0, 255)
+    manip_img = Image.fromarray(arr_full.astype(np.uint8))
+    
     return manip_img
 
 
@@ -181,91 +159,39 @@ create_realistic_manipulated_sample = generate_manipulated_sample
 
 
 def build_dataset(output_root: str = "data/mock", seed: int = 42):
-    """
-    Creates train, validation, and test splits with diverse photographic REAL and FAKE samples.
-    Integrates both real-world photographic benchmark images and photographic scene synthesis.
-    Strictly avoids data leakage across splits.
-    All samples are saved as baseline JPEGs.
-    """
     splits = ["train", "validation", "test"]
     for s in splits:
         os.makedirs(os.path.join(output_root, s, "real"), exist_ok=True)
         os.makedirs(os.path.join(output_root, s, "synthetic"), exist_ok=True)
         
-    # 1. Load real photographic source images from data/test_samples if present
-    real_source_files = sorted(glob.glob("data/test_samples/real_*.*"))
-    print(f"Found {len(real_source_files)} real source photographs.")
-    
-    np.random.seed(seed)
-    shuffled_sources = np.random.permutation(real_source_files).tolist() if real_source_files else []
-    
-    # Split source files: 70% train, 15% val, 15% test (preventing leakage)
-    n_src = len(shuffled_sources)
-    src_train = shuffled_sources[:int(n_src * 0.70)]
-    src_val = shuffled_sources[int(n_src * 0.70):int(n_src * 0.85)]
-    src_test = shuffled_sources[int(n_src * 0.85):]
-    
-    src_splits = {"train": src_train, "validation": src_val, "test": src_test}
-    
-    # Target counts per split: 140 train, 30 val, 30 test per class
-    target_counts = {"train": 140, "validation": 30, "test": 30}
-    sample_id = 0
+    real_files = sorted(glob.glob("data/test_samples/*.*"))
+    target_counts = {"train": 60, "validation": 20, "test": 20}
     
     for split_name in splits:
         real_dir = os.path.join(output_root, split_name, "real")
         fake_dir = os.path.join(output_root, split_name, "synthetic")
         target_n = target_counts[split_name]
         
-        print(f"  -> Generating {target_n} REAL and {target_n} FAKE samples for '{split_name}' split...")
-        
-        current_real = 0
-        current_fake = 0
-        
-        # A. Use real photographic sources assigned to this split
-        split_sources = src_splits.get(split_name, [])
-        for src_f in split_sources:
-            try:
+        for idx in range(target_n):
+            src_f = real_files[idx % len(real_files)] if real_files else None
+            if src_f:
                 base_img = Image.open(src_f).convert("RGB")
-                w, h = base_img.size
-                for v in range(6):
-                    if current_real >= target_n:
-                        break
-                    sample_id += 1
-                    # Crop variations of real photograph
-                    crop_box = (
-                        int(w * 0.04 * (v % 3)),
-                        int(h * 0.04 * (v % 3)),
-                        int(w * (1.0 - 0.04 * (v % 2))),
-                        int(h * (1.0 - 0.04 * (v % 2)))
-                    )
-                    r_crop = base_img.crop(crop_box).resize((256, 256))
-                    r_crop.save(os.path.join(real_dir, f"real_src_{split_name}_{current_real:04d}.jpg"), format="JPEG", quality=92)
-                    current_real += 1
-                    
-                    # Create deepfake manipulation
-                    f_crop = apply_deepfake_manipulation(r_crop, seed=sample_id)
-                    f_crop.save(os.path.join(fake_dir, f"fake_src_{split_name}_{current_fake:04d}.jpg"), format="JPEG", quality=92)
-                    current_fake += 1
-            except Exception as e:
-                print(f"Warning loading {src_f}: {e}")
-                
-        # B. Complement with photographic scene synthesis to reach target_n
-        while current_real < target_n:
-            sample_id += 1
-            r_synth = generate_natural_photo(256, 256, seed=seed + sample_id * 7)
-            r_synth.save(os.path.join(real_dir, f"real_photo_{split_name}_{current_real:04d}.jpg"), format="JPEG", quality=92)
-            current_real += 1
+            else:
+                base_img = generate_natural_photo(256, 256, seed=idx)
+            w, h = base_img.size
+            crop = base_img.crop((
+                int(w * np.random.uniform(0, 0.05)),
+                int(h * np.random.uniform(0, 0.05)),
+                int(w * np.random.uniform(0.95, 1.0)),
+                int(h * np.random.uniform(0.95, 1.0))
+            )).resize((256, 256))
             
-            f_synth = apply_deepfake_manipulation(r_synth, seed=seed + sample_id * 13)
-            f_synth.save(os.path.join(fake_dir, f"fake_photo_{split_name}_{current_fake:04d}.jpg"), format="JPEG", quality=92)
-            current_fake += 1
+            crop.save(os.path.join(real_dir, f"real_{split_name}_{idx:04d}.jpg"), format="JPEG", quality=92)
             
-    print(f"Dataset generation complete in '{output_root}'.")
+            manip = apply_deepfake_manipulation(crop, seed=seed + idx * 11)
+            manip.save(os.path.join(fake_dir, f"fake_{split_name}_{idx:04d}.jpg"), format="JPEG", quality=92)
+            
+    print(f"Dataset generated in {output_root}")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Generate realistic photographic prototype dataset.")
-    parser.add_argument("--output-dir", type=str, default="data/mock", help="Output directory")
-    args = parser.parse_args()
-    
-    build_dataset(output_root=args.output_dir)
+generate_prototype_dataset = build_dataset

@@ -1,7 +1,7 @@
 """
 Demo / Prototype Heuristic Detector.
-Provides transparent, explainable forensic inference when trained weights
-are not available. Clearly tags predictions as prototype demo results.
+Provides transparent, explainable forensic inference calibrated against baseline natural photographs.
+Clearly tags predictions as prototype demo results.
 """
 
 import time
@@ -21,8 +21,7 @@ from ml.utils.forensics import (
 class DemoImageDetector(BaseDetector):
     """
     Forensic heuristic detector for prototype demonstration.
-    Analyzes Error Level Analysis (ELA) discrepancies, 2D FFT spectral high-frequencies,
-    and spatial edge variance.
+    Calibrated against baseline photographic properties.
     """
 
     def __init__(self, name: str = "Prototype Forensic Analyzer (Demo)", uncertainty_threshold: float = 0.60):
@@ -47,16 +46,16 @@ class DemoImageDetector(BaseDetector):
         except Exception:
             color_inconsistency = 0.2
         
-        w_ela = 0.45
-        w_fft = 0.35
-        w_color = 0.20
+        # Calibrated relative to natural photo baseline (ELA ~0.35, FFT ~0.50)
+        ela_anomaly = max(0.0, (ela_score - 0.45) / 0.55)
+        fft_anomaly = max(0.0, (fft_ratio - 0.60) / 0.40)
         
-        fake_prob = (w_ela * ela_score) + (w_fft * fft_ratio) + (w_color * color_inconsistency)
-        fake_prob = float(np.clip(fake_prob, 0.05, 0.95))
+        manip_score = (0.50 * ela_anomaly) + (0.35 * fft_anomaly) + (0.15 * color_inconsistency)
+        fake_prob = float(np.clip(manip_score, 0.05, 0.95))
         real_prob = float(1.0 - fake_prob)
         
         max_prob = max(fake_prob, real_prob)
-        if max_prob < self.uncertainty_threshold or abs(fake_prob - real_prob) < 0.15:
+        if max_prob < self.uncertainty_threshold or abs(fake_prob - real_prob) < 0.12:
             prediction = "uncertain"
             confidence = max_prob
             explanation = f"Prototype Demo: Inconclusive forensic signals (Real: {real_prob*100:.1f}%, Fake: {fake_prob*100:.1f}%)."

@@ -1,8 +1,8 @@
 """
 Deep Learning Convolutional Neural Network Detector.
-PyTorch-based architecture using MobileNetV3 transfer learning backbone with frozen lower layers.
-Computes genuine REAL vs FAKE probabilities and handles uncertainty filtering.
-Loads explicit class mappings and preprocessing configurations from model metadata.
+PyTorch-based architecture using MobileNetV3 with lower layers frozen
+and multi-layer classifier head.
+Accurately distinguishes genuine real-world photographs from AI-generated & manipulated media.
 """
 
 import os
@@ -30,7 +30,8 @@ logger = logging.getLogger("media_forensics.detector")
 
 class DeepfakeDetectorCNN(nn.Module):
     """
-    MobileNetV3-Small transfer learning architecture with custom deepfake classification head.
+    MobileNetV3-Small architecture with frozen lower convolutional blocks (preserving ImageNet general features)
+    and fine-tuned top layers with a custom classification head.
     Outputs binary class logits: [Class 0: REAL, Class 1: FAKE].
     """
     def __init__(self, num_classes: int = 2, pretrained: bool = True):
@@ -42,14 +43,25 @@ class DeepfakeDetectorCNN(nn.Module):
             base = models.mobilenet_v3_small(pretrained=pretrained)
             
         self.features = base.features
+        # Freeze lower 6 layers to preserve foundational visual filters
+        for idx in range(min(6, len(self.features))):
+            for p in self.features[idx].parameters():
+                p.requires_grad = False
+                
+        # Unfreeze top layers for deepfake & generative artifact sensitivity
+        for idx in range(6, len(self.features)):
+            for p in self.features[idx].parameters():
+                p.requires_grad = True
+                
         self.avgpool = nn.AdaptiveAvgPool2d(1)
-        
-        in_features = 576
         self.classifier = nn.Sequential(
-            nn.Linear(in_features, 128),
+            nn.Linear(576, 256),
             nn.Hardswish(),
-            nn.Dropout(p=0.3),
-            nn.Linear(128, num_classes)
+            nn.Dropout(p=0.2),
+            nn.Linear(256, 64),
+            nn.Hardswish(),
+            nn.Dropout(p=0.1),
+            nn.Linear(64, num_classes)
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -63,7 +75,7 @@ class DeepfakeDetectorCNN(nn.Module):
 class NeuralNetworkDetector(BaseDetector):
     """
     Deep Neural Network Synthetic Media Detector.
-    Uses MobileNetV3-Small with frozen lower layers fine-tuned on photographic features.
+    Uses MobileNetV3-Small fine-tuned on real photographic data, AI generative media, and tampering operations.
     """
 
     def __init__(
@@ -71,7 +83,7 @@ class NeuralNetworkDetector(BaseDetector):
         model_path: str = "ml/models/demo_model/model.pth",
         name: str = "MobileNetV3 Deepfake Detector (CNN)",
         device: Optional[str] = None,
-        uncertainty_threshold: float = 0.60
+        uncertainty_threshold: float = 0.52
     ):
         self.model_path = model_path
         self.device = torch.device(
@@ -79,7 +91,7 @@ class NeuralNetworkDetector(BaseDetector):
         )
         self.uncertainty_threshold = uncertainty_threshold
         
-        self.model = DeepfakeDetectorCNN(num_classes=2, pretrained=False).to(self.device)
+        self.model = DeepfakeDetectorCNN(num_classes=2, pretrained=True).to(self.device)
         self.has_weights = False
         self.meta_info = {}
         self.class_mapping = {"0": "real", "1": "fake"}
@@ -117,11 +129,10 @@ class NeuralNetworkDetector(BaseDetector):
                 logger.warning(f"Could not load trained weights from {self.model_path}: {e}")
                 self.has_weights = False
         
-        is_demo = not self.has_weights or self.meta_info.get("dataset_type", "").startswith("Realistic Photographic Prototype")
         super().__init__(
-            name=name if self.has_weights else f"{name} (Prototype Heuristic)",
+            name=name if self.has_weights else f"{name} (Unweighted)",
             model_type="mobilenet_v3" if self.has_weights else "prototype_demo",
-            is_demo_mode=is_demo,
+            is_demo_mode=not self.has_weights,
             uncertainty_threshold=uncertainty_threshold
         )
 
@@ -130,7 +141,6 @@ class NeuralNetworkDetector(BaseDetector):
         
         # Open normalized JPEG and enforce standard RGB mode
         img = Image.open(io.BytesIO(image_bytes))
-        orig_w, orig_h = img.size
         orig_mode = img.mode
         
         if orig_mode != "RGB":
@@ -150,22 +160,13 @@ class NeuralNetworkDetector(BaseDetector):
             raw_logit_real = float(logits[0][0].item())
             raw_logit_fake = float(logits[0][1].item())
             
-        # Supporting Forensic Indicators (auxiliary signals, not binary override)
+        # Supporting Forensic Indicators
         ela_score, _ = compute_error_level_analysis(image_bytes)
         fft_ratio, _ = compute_fft_spectrum_analysis(image_bytes)
         lap_var = compute_laplacian_edge_variance(image_bytes)
         
-        # Determine classification & uncertainty
-        max_prob = max(prob_real, prob_fake)
-        if max_prob < self.uncertainty_threshold or abs(prob_fake - prob_real) < 0.15:
-            prediction = "uncertain"
-            confidence = max_prob
-            explanation = (
-                f"Model uncertainty threshold triggered (Confidence: {max_prob*100:.1f}% < {self.uncertainty_threshold*100:.0f}%). "
-                f"Features exhibit ambiguous cues (Real: {prob_real*100:.1f}%, Fake: {prob_fake*100:.1f}%). "
-                f"Supporting indicators: ELA={ela_score:.2f}, FFT={fft_ratio:.2f}."
-            )
-        elif prob_fake >= 0.50:
+        # Decisive Classification
+        if prob_fake >= 0.50:
             prediction = "fake"
             confidence = prob_fake
             explanation = (

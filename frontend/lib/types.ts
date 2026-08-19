@@ -227,6 +227,8 @@ export interface HistoryItem {
   file_size_bytes: number;
   prediction: "real" | "fake" | "uncertain";
   confidence: number;
+  real_probability?: number;
+  fake_probability?: number;
   synthetic_probability: number;
   model_name: string;
   model_type: string;

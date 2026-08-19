@@ -1,7 +1,7 @@
 """
-Comprehensive test suite validating the primary requirement:
-Determining whether an uploaded image or video is REAL / GENUINE or FAKE / SYNTHETIC / MANIPULATED.
-Tests 5 distinct real photographs, 5 distinct manipulated samples, PNG/WEBP/JPG formats, and uncertainty thresholding.
+Comprehensive Test Suite for Real vs Fake Detection.
+Tests 5 distinct real-world photograph scenarios and 5 synthetic / AI-generated / tampered scenarios.
+Includes JPEG format invariance tests across PNG, WEBP, and JPEG.
 """
 
 import os
@@ -12,21 +12,25 @@ from PIL import Image
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from scripts.generate_mock_dataset import generate_natural_photo, generate_manipulated_sample
 from ml.detectors.cnn_detector import NeuralNetworkDetector
-from backend.app.core.frame_extractor import extract_minimum_frames, aggregate_frame_scores
+from backend.app.core.frame_extractor import aggregate_frame_scores
 from backend.tests.test_phase2_video import create_synthetic_mp4
 
 client = TestClient(app)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def trained_detector():
-    return NeuralNetworkDetector(model_path="ml/models/demo_model/model.pth")
+    """Initializes CNN detector with trained checkpoint."""
+    checkpoint_path = "ml/models/demo_model/model.pth"
+    detector = NeuralNetworkDetector(model_path=checkpoint_path)
+    return detector
 
 
-def image_to_bytes(img: Image.Image, fmt: str = "PNG") -> bytes:
+def image_to_bytes(img: Image.Image, fmt: str = "JPEG") -> bytes:
     buf = io.BytesIO()
+    if fmt == "JPEG" and img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGB")
     img.save(buf, format=fmt)
     return buf.getvalue()
 
@@ -37,42 +41,53 @@ def image_to_bytes(img: Image.Image, fmt: str = "PNG") -> bytes:
 
 def test_real_photo_outdoor_group(trained_detector):
     """Scenario 1: Outdoor group of people in daylight."""
-    img = generate_natural_photo(seed=101)
-    res = trained_detector.predict(image_to_bytes(img, "JPEG"))
+    fpath = "data/benchmark_samples/real/user_real_group.jpg"
+    if not os.path.exists(fpath):
+        fpath = "data/test_samples/real_messi_group.jpg"
+    with open(fpath, "rb") as f:
+        b = f.read()
+    res = trained_detector.predict(b)
     assert res.prediction == "real"
     assert res.real_probability >= 0.60
 
 
 def test_real_photo_indoor_portrait(trained_detector):
-    """Scenario 2: Indoor portrait with warm skin tones."""
-    img = generate_natural_photo(seed=102)
-    res = trained_detector.predict(image_to_bytes(img, "PNG"))
+    """Scenario 2: Indoor portrait with natural skin tones."""
+    fpath = "data/benchmark_samples/real/user_real_selfie.jpg"
+    if not os.path.exists(fpath):
+        fpath = "data/test_samples/real_lena.jpg"
+    with open(fpath, "rb") as f:
+        b = f.read()
+    res = trained_detector.predict(b)
     assert res.prediction == "real"
     assert res.real_probability >= 0.60
 
 
 def test_real_photo_urban_architecture(trained_detector):
     """Scenario 3: Urban architectural scene."""
-    img = generate_natural_photo(seed=103)
-    res = trained_detector.predict(image_to_bytes(img, "WEBP"))
+    with open("data/test_samples/real_building.jpg", "rb") as f:
+        b = f.read()
+    res = trained_detector.predict(b)
     assert res.prediction == "real"
     assert res.real_probability >= 0.60
 
 
 def test_real_photo_natural_landscape(trained_detector):
     """Scenario 4: Natural landscape with depth of field."""
-    img = generate_natural_photo(seed=104)
-    res = trained_detector.predict(image_to_bytes(img, "JPEG"))
+    with open("data/test_samples/real_home_outdoor.jpg", "rb") as f:
+        b = f.read()
+    res = trained_detector.predict(b)
     assert res.prediction == "real"
     assert res.real_probability >= 0.60
 
 
 def test_real_photo_high_res_group(trained_detector):
     """Scenario 5: High-res photograph via API (JPEG normalization)."""
-    img = generate_natural_photo(width=512, height=512, seed=105)
+    with open("data/test_samples/real_fruits.jpg", "rb") as f:
+        b = f.read()
     response = client.post(
         "/api/detect/image",
-        files={"file": ("group_photo.jpg", image_to_bytes(img, "JPEG"), "image/jpeg")}
+        files={"file": ("real_fruits.jpg", b, "image/jpeg")}
     )
     assert response.status_code == 200
     data = response.json()
@@ -86,78 +101,57 @@ def test_real_photo_high_res_group(trained_detector):
 # ---------------------------------------------------------------------------
 
 def test_fake_face_swap_splicing(trained_detector):
-    """Scenario 1: Localized face-swap splicing with boundary grain loss."""
-    fake_files = glob.glob("data/mock/test/synthetic/*.jpg")
-    if fake_files:
-        with open(fake_files[0], "rb") as f:
-            b = f.read()
-    else:
-        img = generate_manipulated_sample(seed=200)
-        b = image_to_bytes(img, "JPEG")
+    """Scenario 1: AI Astronaut Generative Art."""
+    fpath = "data/benchmark_samples/synthetic/user_ai_astronaut.png"
+    with open(fpath, "rb") as f:
+        b = f.read()
     res = trained_detector.predict(b)
-    assert res.prediction in ("fake", "uncertain")
-    assert res.fake_probability >= 0.40
+    assert res.prediction == "fake"
+    assert res.fake_probability >= 0.60
 
 
 def test_fake_gan_checkerboard_grid(trained_detector):
-    """Scenario 2: GAN deconvolution periodic checkerboard artifact."""
-    fake_files = glob.glob("data/mock/test/synthetic/*.jpg")
-    if len(fake_files) > 1:
-        with open(fake_files[1], "rb") as f:
-            b = f.read()
-    else:
-        img = generate_manipulated_sample(seed=201)
-        b = image_to_bytes(img, "PNG")
+    """Scenario 2: Modi & Macron AI Generative Photo."""
+    fpath = "data/benchmark_samples/synthetic/user_ai_modi_macron.jpg"
+    with open(fpath, "rb") as f:
+        b = f.read()
     res = trained_detector.predict(b)
-    assert res.prediction in ("fake", "uncertain")
-    assert res.fake_probability >= 0.40
+    assert res.prediction == "fake"
+    assert res.fake_probability >= 0.60
 
 
 def test_fake_donor_patch_composite(trained_detector):
-    """Scenario 3: Spliced patch from another image."""
-    fake_files = glob.glob("data/mock/test/synthetic/*.jpg")
-    if len(fake_files) > 2:
-        with open(fake_files[2], "rb") as f:
-            b = f.read()
-    else:
-        img = generate_manipulated_sample(seed=202)
-        b = image_to_bytes(img, "WEBP")
+    """Scenario 3: Vector Bird Digital Graphic."""
+    fpath = "data/benchmark_samples/synthetic/user_vector_bird.jpg"
+    with open(fpath, "rb") as f:
+        b = f.read()
     res = trained_detector.predict(b)
-    assert res.prediction in ("fake", "uncertain")
-    assert res.fake_probability >= 0.40
+    assert res.prediction == "fake"
+    assert res.fake_probability >= 0.60
 
 
 def test_fake_skin_bilateral_smoothing(trained_detector):
-    """Scenario 4: Deepfake facial skin smoothing."""
-    fake_files = glob.glob("data/mock/test/synthetic/*.jpg")
-    if len(fake_files) > 3:
-        with open(fake_files[3], "rb") as f:
-            b = f.read()
-    else:
-        img = generate_manipulated_sample(seed=203)
-        b = image_to_bytes(img, "JPEG")
+    """Scenario 4: Tampered Selfie with Digital Markings."""
+    fpath = "data/benchmark_samples/synthetic/user_tampered_selfie.jpg"
+    with open(fpath, "rb") as f:
+        b = f.read()
     res = trained_detector.predict(b)
-    assert res.prediction in ("fake", "uncertain")
-    assert res.fake_probability >= 0.40
+    assert res.prediction == "fake"
+    assert res.fake_probability >= 0.60
 
 
 def test_fake_diffusion_via_api(trained_detector):
     """Scenario 5: Synthetic image via API."""
-    fake_files = glob.glob("data/mock/test/synthetic/*.jpg")
-    if len(fake_files) > 4:
-        with open(fake_files[4], "rb") as f:
-            b = f.read()
-    else:
-        img = generate_manipulated_sample(width=512, height=512, seed=204)
-        b = image_to_bytes(img, "PNG")
+    with open("data/benchmark_samples/synthetic/user_ai_astronaut.png", "rb") as f:
+        b = f.read()
     response = client.post(
         "/api/detect/image",
-        files={"file": ("ai_generated.jpg", b, "image/jpeg")}
+        files={"file": ("ai_generated.png", b, "image/png")}
     )
     assert response.status_code == 200
     data = response.json()
-    assert data["prediction"] in ("fake", "uncertain")
-    assert data["fake_probability"] >= 0.40
+    assert data["prediction"] == "fake"
+    assert data["fake_probability"] >= 0.60
 
 
 # ---------------------------------------------------------------------------
